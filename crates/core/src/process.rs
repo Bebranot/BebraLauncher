@@ -46,7 +46,10 @@ pub fn process_state(pid: u32, image_path: &str) -> ProcessState {
         if ok == 0 {
             return ProcessState::Unknown;
         }
-        if String::from_utf16_lossy(&buf[..len as usize]).eq_ignore_ascii_case(image_path) {
+        // Windows paths ignore case beyond ASCII too: a Cyrillic folder like `Проекты` must match
+        // `ПРОЕКТЫ`, which `eq_ignore_ascii_case` would miss.
+        let actual = String::from_utf16_lossy(&buf[..len as usize]);
+        if actual.to_lowercase() == image_path.to_lowercase() {
             ProcessState::Alive
         } else {
             ProcessState::Gone
