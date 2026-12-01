@@ -106,6 +106,8 @@ export const ru = {
   "filters.rpHigh": "Высокий",
   "filters.hideEmpty": "Скрыть пустые",
   "filters.hideFull": "Скрыть заполненные",
+  "filters.hideSpam": "Скрывать спам-клоны",
+  "filters.hideSpamHint": "Одна реклама под видом десятка серверов: одинаковые онлайн, слоты, карта и режим, один хост или одно слово в названии. Избранные не скрываются.",
   "filters.min": "Минимум:",
   "filters.max": "Максимум:",
   "filters.reset": "Сбросить фильтры",

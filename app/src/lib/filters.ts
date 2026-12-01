@@ -17,6 +17,8 @@ export interface FilterState {
   age: string[];
   hideEmpty: boolean;
   hideFull: boolean;
+  /** Hide clones flooding the hub (see `spamAddresses`). On unless the player turns it off. */
+  hideSpam: boolean;
   minPlayers: number | null;
   maxPlayers: number | null;
 }
@@ -29,6 +31,7 @@ export function emptyFilters(): FilterState {
     age: [],
     hideEmpty: false,
     hideFull: false,
+    hideSpam: true,
     minPlayers: null,
     maxPlayers: null,
   };
@@ -55,6 +58,8 @@ export function parseFilters(value: unknown): FilterState {
   result.age = strings(v.age).filter((a) => a === "yes" || a === "no");
   result.hideEmpty = v.hideEmpty === true;
   result.hideFull = v.hideFull === true;
+  // Saves from before this filter have no field: they get the default, which is on.
+  result.hideSpam = v.hideSpam !== false;
   result.minPlayers = count(v.minPlayers);
   result.maxPlayers = count(v.maxPlayers);
   // A saved `min > max` would hide every server and the panel would look innocent.
@@ -87,7 +92,10 @@ export function pruneFilters(f: FilterState, languages: string[], regions: strin
   };
 }
 
-/** How many filters are switched on. */
+/**
+ * How many filters are switched on. The spam filter is the default state, not a choice the
+ * player made, so it is not counted: otherwise the button would always look "filtered".
+ */
 export function activeFilterCount(f: FilterState): number {
   return (
     f.languages.length +
@@ -159,7 +167,12 @@ function rpLevelsOf(tags: string[]): string[] {
   return [...found];
 }
 
-export function matchesFilters(s: ServerRow, f: FilterState): boolean {
+export function matchesFilters(
+  s: ServerRow,
+  f: FilterState,
+  spam?: ReadonlySet<string>,
+): boolean {
+  if (f.hideSpam && spam?.has(s.address)) return false;
   if (f.age.length === 1) {
     const is18 = s.tags.some((tag) => tag.trim().toLowerCase() === "18+");
     if ((f.age[0] === "yes") !== is18) return false;
@@ -174,6 +187,66 @@ export function matchesFilters(s: ServerRow, f: FilterState): boolean {
   if (f.minPlayers !== null && s.players < f.minPlayers) return false;
   if (f.maxPlayers !== null && s.players > f.maxPlayers) return false;
   return true;
+}
+
+// ---------------------------------------------------------------- spam
+
+/** How many look-alike servers it takes to call them a flood. Two can be a coincidence. */
+export const SPAM_CLUSTER_SIZE = 3;
+
+/** `ss14://Host.example:1212/x` -> `host.example`. */
+function hostOf(address: string): string {
+  const rest = address.replace(/^[a-z0-9+.-]*:\/\//i, "");
+  const end = rest.search(/[:/?#]/);
+  return (end === -1 ? rest : rest.slice(0, end)).toLowerCase();
+}
+
+/** The first real word of a name, so "🧙 ✨ WIZARDLAUNCHER — ..." and "WIZARDLAUNCHER — ..." match. */
+function nameWord(name: string | null): string | null {
+  if (!name) return null;
+  const words = normalizeSearch(name).match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.find((w) => w.length >= 4) ?? null;
+}
+
+/**
+ * Addresses of servers that flood the list with copies of one advert: the hub shows them as
+ * a dozen "servers" in different languages with the very same online, slots, map and mode.
+ *
+ * Live servers never report identical numbers for long, so the fingerprint is the counts plus
+ * map and mode, and only populated rows count (empty servers on the same map are ordinary).
+ * A shared fingerprint alone could still be chance, so the clones must also share a host or the
+ * first word of their name. `keep` are addresses the player chose (favourites): never hidden.
+ */
+export function spamAddresses(servers: ServerRow[], keep?: ReadonlySet<string>): Set<string> {
+  const groups = new Map<string, ServerRow[]>();
+  for (const s of servers) {
+    if (s.players <= 0) continue;
+    const key = `${s.players}|${s.soft_max_players}|${(s.map ?? "").trim().toLowerCase()}|${(s.preset ?? "").trim().toLowerCase()}`;
+    const group = groups.get(key);
+    if (group) group.push(s);
+    else groups.set(key, [s]);
+  }
+
+  const spam = new Set<string>();
+  for (const group of groups.values()) {
+    if (group.length < SPAM_CLUSTER_SIZE) continue;
+    const byHost = new Map<string, number>();
+    const byWord = new Map<string, number>();
+    for (const s of group) {
+      const h = hostOf(s.address);
+      byHost.set(h, (byHost.get(h) ?? 0) + 1);
+      const w = nameWord(s.name);
+      if (w) byWord.set(w, (byWord.get(w) ?? 0) + 1);
+    }
+    for (const s of group) {
+      const w = nameWord(s.name);
+      const clone =
+        (byHost.get(hostOf(s.address)) ?? 0) >= SPAM_CLUSTER_SIZE ||
+        (w !== null && (byWord.get(w) ?? 0) >= SPAM_CLUSTER_SIZE);
+      if (clone && !keep?.has(s.address)) spam.add(s.address);
+    }
+  }
+  return spam;
 }
 
 /** Free-text search over what the player sees of a server. Supports multi-term queries. */

@@ -106,6 +106,8 @@ export const de: Dictionary = {
   "filters.rpHigh": "Hoch",
   "filters.hideEmpty": "Leere ausblenden",
   "filters.hideFull": "Volle ausblenden",
+  "filters.hideSpam": "Spam-Klone ausblenden",
+  "filters.hideSpamHint": "Eine Werbung als Dutzend Server getarnt: gleiche Spielerzahl, Plätze, Karte und Modus, ein Host oder ein Wort im Namen. Favoriten werden nie ausgeblendet.",
   "filters.min": "Minimum:",
   "filters.max": "Maximum:",
   "filters.reset": "Filter zurücksetzen",

@@ -106,6 +106,8 @@ export const uk: Dictionary = {
   "filters.rpHigh": "Високий",
   "filters.hideEmpty": "Приховати порожні",
   "filters.hideFull": "Приховати заповнені",
+  "filters.hideSpam": "Приховувати спам-клони",
+  "filters.hideSpamHint": "Одна реклама під виглядом десятка серверів: однакові онлайн, слоти, мапа й режим, один хост або одне слово в назві. Обрані не приховуються.",
   "filters.min": "Мінімум:",
   "filters.max": "Максимум:",
   "filters.reset": "Скинути фільтри",
