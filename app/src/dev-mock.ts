@@ -68,6 +68,15 @@ const server = (
 });
 
 const servers: ServerRow[] = [
+  // A flood of one advert posing as many servers: the spam filter hides these by default.
+  ...["OPEN BETA 2.0 IS OUT!!!", "ОТКРЫТАЯ БЕТА 2.0.0 ВЫШЛА!!!", "OFFENE BETA 2.0.0 IST DA!!!"].map((title, i) =>
+    server(`ss14://flood${i}.test`, `🧙 ✨ WIZARDLAUNCHER — ${title} ✨`, 600, 1000, {
+      map: "NSS Top",
+      preset: null,
+      run_level: null,
+      round_start_time: null,
+    }),
+  ),
   server("ss14s://lizard.spacestation14.com", "Lizard — Wizards' Den", 72, 80, {
     tags: ["lang:en", "rp:med", "region:am_n_e"],
     preset: "Secret",

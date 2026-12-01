@@ -106,6 +106,8 @@ export const en: Dictionary = {
   "filters.rpHigh": "High",
   "filters.hideEmpty": "Hide empty",
   "filters.hideFull": "Hide full",
+  "filters.hideSpam": "Hide spam clones",
+  "filters.hideSpamHint": "One advert posing as a dozen servers: identical online, slots, map and mode, one host or one word in the name. Favourites are never hidden.",
   "filters.min": "Minimum:",
   "filters.max": "Maximum:",
   "filters.reset": "Reset filters",

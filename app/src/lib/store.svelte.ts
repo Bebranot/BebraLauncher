@@ -32,6 +32,7 @@ import {
   primaryLanguage,
   pruneFilters,
   sortServers,
+  spamAddresses,
   type FilterState,
   type Sort,
   type SortKey,
@@ -307,11 +308,14 @@ export class Store {
   readonly languages = $derived(availableValues(this.servers, "lang:", true));
   readonly regions = $derived(availableValues(this.servers, "region:"));
 
+  /** Clones flooding the hub; favourites are the player's choice and never count (see filters). */
+  readonly spam = $derived(spamAddresses(this.servers, this.favorites));
+
   /** The servers of the Servers tab: searched, filtered, sorted. */
   readonly visible = $derived(
     sortServers(
       this.servers.filter(
-        (s) => this.matchesRow(s) && matchesFilters(s, this.filters),
+        (s) => this.matchesRow(s) && matchesFilters(s, this.filters, this.spam),
       ),
       this.sort,
       this.pings,
@@ -336,7 +340,7 @@ export class Store {
   /** Which rows the ping column asks about. No pings inside, so asking does not change it (P1-37). */
   private readonly pingTargets = $derived(
     this.servers
-      .filter((s) => this.matchesRow(s) && matchesFilters(s, this.filters))
+      .filter((s) => this.matchesRow(s) && matchesFilters(s, this.filters, this.spam))
       .map((s) => s.address)
       .join(" "),
   );
@@ -1532,10 +1536,11 @@ export class Store {
     const inList = this.servers.find((s) => s.address === address);
     this.tab = "servers";
     if (inList) {
-      const hidden = !this.matchesRow(inList) || !matchesFilters(inList, this.filters);
+      const hidden = !this.matchesRow(inList) || !matchesFilters(inList, this.filters, this.spam);
       if (hidden) {
         this.search = "";
-        this.filters = emptyFilters();
+        // Clearing must also lift the spam filter when that is what hides the asked-for server.
+        this.filters = { ...emptyFilters(), hideSpam: !this.spam.has(address) };
       }
     } else {
       this.adhoc = placeholderRow(address, this.history.get(address)?.name ?? null);

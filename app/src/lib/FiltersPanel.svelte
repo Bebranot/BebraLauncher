@@ -91,6 +91,13 @@
         <input type="checkbox" bind:checked={app.filters.hideFull} />
         {t("filters.hideFull")}
       </label>
+      <label title={t("filters.hideSpamHint")}>
+        <input type="checkbox" bind:checked={app.filters.hideSpam} />
+        <span>
+          {t("filters.hideSpam")}
+          {#if app.spam.size > 0}<span class="sub">({app.spam.size})</span>{/if}
+        </span>
+      </label>
       <label class="num">
         <span class="sub">{t("filters.min")}</span>
         <input

@@ -19,6 +19,7 @@ import {
   regionsOf,
   searchVariants,
   sortServers,
+  spamAddresses,
   tagValuesOf,
 } from "./filters";
 
@@ -342,5 +343,61 @@ describe("search performance helpers (P1-38)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("spam clones", () => {
+  const clone = (i: number, over: Partial<ServerRow> = {}) =>
+    row({
+      address: `ss14://spam${i}.test:${1200 + i}`,
+      name: `🧙 ✨ WIZARDLAUNCHER — OPEN BETA ${i}!!! ✨`,
+      players: 600,
+      soft_max_players: 1000,
+      map: "NSS Top",
+      ...over,
+    });
+
+  it("a flood with the same numbers and the same name word is spam", () => {
+    const list = [clone(1), clone(2), clone(3), row({ address: "ss14://real.test", players: 600 })];
+    const spam = spamAddresses(list);
+    expect([...spam].sort()).toEqual(list.slice(0, 3).map((s) => s.address).sort());
+    const f = emptyFilters();
+    expect(f.hideSpam).toBe(true);
+    expect(matchesFilters(list[0], f, spam)).toBe(false);
+    expect(matchesFilters(list[3], f, spam)).toBe(true);
+    expect(matchesFilters(list[0], { ...f, hideSpam: false }, spam)).toBe(true);
+  });
+
+  it("clones on one host count even with different names", () => {
+    const list = [1, 2, 3].map((i) =>
+      clone(i, { address: `ss14://flood.test:${1200 + i}`, name: `Server ${"xyz".repeat(i)}` }),
+    );
+    expect(spamAddresses(list).size).toBe(3);
+  });
+
+  it("two look-alikes, empty servers and different numbers are left alone", () => {
+    expect(spamAddresses([clone(1), clone(2)]).size).toBe(0);
+    expect(spamAddresses([1, 2, 3, 4].map((i) => clone(i, { players: 0 }))).size).toBe(0);
+    expect(spamAddresses([1, 2, 3].map((i) => clone(i, { players: 600 + i }))).size).toBe(0);
+  });
+
+  it("same numbers by chance on unrelated servers are not spam", () => {
+    const list = ["alpha", "bravo", "charlie"].map((n) =>
+      row({ address: `ss14://${n}.test`, name: `${n}station`, players: 5, map: "Box", preset: "Extended" }),
+    );
+    expect(spamAddresses(list).size).toBe(0);
+  });
+
+  it("favourites are never hidden", () => {
+    const list = [clone(1), clone(2), clone(3)];
+    const spam = spamAddresses(list, new Set([list[0].address]));
+    expect(spam.has(list[0].address)).toBe(false);
+    expect(spam.size).toBe(2);
+  });
+
+  it("is on by default, kept off when saved off, and not counted as a chosen filter", () => {
+    expect(parseFilters({}).hideSpam).toBe(true);
+    expect(parseFilters({ hideSpam: false }).hideSpam).toBe(false);
+    expect(activeFilterCount(emptyFilters())).toBe(0);
   });
 });
