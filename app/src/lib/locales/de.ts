@@ -430,6 +430,8 @@ export const de: Dictionary = {
   "opt.storageTotal": "Belegt: {size}",
   "opt.storageDetails": "Spiele {content}, Engines {engines}, Module {modules}, Sonstiges {other}",
   "opt.clean": "Nicht verwendete Dateien bereinigen",
+  "opt.cleanEngines": "Engines löschen",
+  "opt.cleanEnginesConfirm": "Wirklich alle Engines löschen?",
   "opt.cleanAll": "Alles bereinigen",
   "opt.cleanAllConfirm": "Wirklich alles löschen?",
   "opt.cleaning": "Wird bereinigt…",

@@ -655,6 +655,11 @@ export function installMock() {
           storageUsed -= freed;
           return { freed, versions_removed: 5, engines_removed: 3, modules_removed: 0 };
         }
+        case "clean_storage_engines": {
+          const freed = storageUsed * 0.2;
+          storageUsed -= freed;
+          return { freed, versions_removed: 0, engines_removed: 2, modules_removed: 0 };
+        }
         case "dump_locale":
           return { files: 370, bytes: 2_400_000, version_id: 2, dir: "C:\\dump\\Locale" };
         case "diagnostics":

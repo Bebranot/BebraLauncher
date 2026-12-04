@@ -181,6 +181,7 @@ fn main() {
             commands::list_running_clients,
             commands::clean_storage,
             commands::clean_storage_all,
+            commands::clean_storage_engines,
             commands::play,
             commands::cancel_play,
             commands::open_logs_folder,
