@@ -430,6 +430,8 @@ export const ru = {
   "opt.storageTotal": "Занято: {size}",
   "opt.storageDetails": "игры {content}, движки {engines}, модули {modules}, прочее {other}",
   "opt.clean": "Очистить неиспользуемое",
+  "opt.cleanEngines": "Удалить движки",
+  "opt.cleanEnginesConfirm": "Точно удалить движки?",
   "opt.cleanAll": "Очистить всё",
   "opt.cleanAllConfirm": "Точно удалить всё?",
   "opt.cleaning": "Очистка…",

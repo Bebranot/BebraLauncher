@@ -227,6 +227,32 @@ pub fn clean_all(dirs: &DataDirs, db: &ContentDb) -> Result<CleanReport> {
     clean_with_cull(dirs, db, cull)
 }
 
+/// Drops all downloaded engine archives, signatures and partial downloads from `engines/`
+/// without touching `content.db`, modules or user files. On the next launch the needed engine
+/// is downloaded again.
+pub fn clean_engines(dirs: &DataDirs) -> CleanReport {
+    let mut out = CleanReport::default();
+    if let Ok(rd) = std::fs::read_dir(dirs.engines()) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.ends_with(".part") {
+                out.bytes_freed += remove_quietly(&path);
+                continue;
+            }
+            if !name.ends_with(".zip") && !name.ends_with(".sig") {
+                continue;
+            }
+            let freed = remove_quietly(&path);
+            out.bytes_freed += freed;
+            if freed > 0 && name.ends_with(".zip") {
+                out.engines_removed += 1;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +410,52 @@ mod tests {
         assert!(!dirs.engines().join("99.0.0.sig").exists());
         assert!(!dirs.modules().join("Robust.Client.WebView").exists());
         assert!(!dirs.scratch().join("half-downloaded.zip").exists());
+    }
+
+    #[test]
+    fn clean_engines_removes_only_engine_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::at(tmp.path());
+        dirs.ensure().unwrap();
+        let db = ContentDb::open(&dirs.content_db()).unwrap();
+
+        let v = db.create_version("fork", "v1").unwrap();
+        db.add_engine_dependency(v, "Robust", "100.0.0").unwrap();
+
+        for ext in ["zip", "sig"] {
+            write(&dirs.engines().join(format!("100.0.0.{ext}")), 10);
+            write(&dirs.engines().join(format!("99.0.0.{ext}")), 15);
+        }
+        write(&dirs.engines().join("101.0.0.zip.part"), 7);
+        write(
+            &dirs
+                .modules()
+                .join("Robust.Client.WebView")
+                .join("1.2.3")
+                .join("a"),
+            20,
+        );
+        write(&dirs.packs().join("ru.zip"), 30);
+
+        let r = clean_engines(&dirs);
+        assert_eq!(r.cull.versions_removed, 0);
+        assert_eq!(r.engines_removed, 2);
+        assert_eq!(r.modules_removed, 0);
+        assert_eq!(r.bytes_freed, 10 + 10 + 15 + 15 + 7);
+
+        assert!(!dirs.engines().join("100.0.0.zip").exists());
+        assert!(!dirs.engines().join("100.0.0.sig").exists());
+        assert!(!dirs.engines().join("99.0.0.zip").exists());
+        assert!(!dirs.engines().join("99.0.0.sig").exists());
+        assert!(!dirs.engines().join("101.0.0.zip.part").exists());
+        // Content versions, modules and user files remain intact.
+        assert_eq!(db.list_versions().unwrap().len(), 1);
+        assert!(dirs
+            .modules()
+            .join("Robust.Client.WebView")
+            .join("1.2.3")
+            .join("a")
+            .is_file());
+        assert!(dirs.packs().join("ru.zip").is_file());
     }
 }

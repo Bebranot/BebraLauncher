@@ -446,6 +446,27 @@ pub async fn clean_storage_all(state: State<'_, AppState>) -> CmdResult<CleanRow
     .map_err(err)?
 }
 
+/// Removes all downloaded engines without touching stored game content or modules.
+/// Refused while a game is being prepared or running.
+#[tauri::command]
+pub async fn clean_storage_engines(state: State<'_, AppState>) -> CmdResult<CleanRow> {
+    if state.game.is_active() {
+        return Err("Очистка недоступна, пока идёт запуск или игра".into());
+    }
+    let dirs = state.dirs.clone();
+    tokio::task::spawn_blocking(move || {
+        let r = storage::clean_engines(&dirs);
+        Ok(CleanRow {
+            freed: r.bytes_freed,
+            versions_removed: 0,
+            engines_removed: r.engines_removed,
+            modules_removed: 0,
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
 #[derive(Serialize)]
 pub struct AccountRow {
     user_id: String,

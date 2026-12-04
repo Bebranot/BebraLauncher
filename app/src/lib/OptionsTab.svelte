@@ -399,6 +399,8 @@
   // ------------------------------------------------------------ data
   let storage = $state<StorageRow | null>(null);
   let cleaning = $state(false);
+  let cleaningEngines = $state(false);
+  let confirmCleanEngines = $state(false);
   let cleaningAll = $state(false);
   let confirmCleanAll = $state(false);
   let cleanResult = $state<string | null>(null);
@@ -419,6 +421,27 @@
       cleanResult = errorText(e);
     } finally {
       cleaning = false;
+    }
+  }
+
+  async function cleanEngines() {
+    if (!confirmCleanEngines) {
+      confirmCleanEngines = true;
+      setTimeout(() => (confirmCleanEngines = false), 4000);
+      return;
+    }
+    confirmCleanEngines = false;
+    cleaningEngines = true;
+    cleanResult = null;
+    try {
+      const r = await api.cleanStorageEngines();
+      cleanResult =
+        r.freed > 0 ? t("opt.cleaned", { size: formatBytes(r.freed) }) : t("opt.cleanedNothing");
+      await loadStorage();
+    } catch (e) {
+      cleanResult = errorText(e);
+    } finally {
+      cleaningEngines = false;
     }
   }
 
@@ -1342,10 +1365,13 @@
         onchange={(v) => app.updateSettings({ auto_clean_cache: v })}
       />
       <div class="row">
-        <button class="btn" onclick={clean} disabled={cleaning || cleaningAll || app.isGameBusy}>
+        <button class="btn" onclick={clean} disabled={cleaning || cleaningEngines || cleaningAll || app.isGameBusy}>
           {cleaning ? t("opt.cleaning") : t("opt.clean")}
         </button>
-        <button class="btn" onclick={cleanAll} disabled={cleaning || cleaningAll || app.isGameBusy}>
+        <button class="btn" onclick={cleanEngines} disabled={cleaning || cleaningEngines || cleaningAll || app.isGameBusy}>
+          {cleaningEngines ? t("opt.cleaning") : confirmCleanEngines ? t("opt.cleanEnginesConfirm") : t("opt.cleanEngines")}
+        </button>
+        <button class="btn" onclick={cleanAll} disabled={cleaning || cleaningEngines || cleaningAll || app.isGameBusy}>
           {cleaningAll ? t("opt.cleaning") : confirmCleanAll ? t("opt.cleanAllConfirm") : t("opt.cleanAll")}
         </button>
         <button class="btn" onclick={() => api.openLogsFolder()}>{t("opt.openLogs")}</button>

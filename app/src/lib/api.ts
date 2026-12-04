@@ -403,6 +403,7 @@ export const api = {
   runningClients: () => invoke<RunningClient[]>("list_running_clients"),
   cleanStorage: () => invoke<CleanRow>("clean_storage"),
   cleanStorageAll: () => invoke<CleanRow>("clean_storage_all"),
+  cleanStorageEngines: () => invoke<CleanRow>("clean_storage_engines"),
   updateStatus: () => invoke<UpdateStatus>("update_status"),
   checkUpdate: () => invoke<UpdateStatus>("check_update"),
   downloadUpdate: () => invoke<UpdateStatus>("download_update"),

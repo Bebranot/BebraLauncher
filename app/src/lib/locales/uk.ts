@@ -430,6 +430,8 @@ export const uk: Dictionary = {
   "opt.storageTotal": "Зайнято: {size}",
   "opt.storageDetails": "ігри {content}, рушії {engines}, модулі {modules}, інше {other}",
   "opt.clean": "Очистити невикористані файли",
+  "opt.cleanEngines": "Видалити рушії",
+  "opt.cleanEnginesConfirm": "Дійсно видалити рушії?",
   "opt.cleanAll": "Очистити все",
   "opt.cleanAllConfirm": "Дійсно видалити все?",
   "opt.cleaning": "Очищення…",
