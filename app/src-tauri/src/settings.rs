@@ -818,23 +818,25 @@ impl Settings {
             self.update_repo = bebra_core::self_update::DEFAULT_REPO.to_string();
         }
 
-        // Pack ids are plain file names, each at most once.
-        let mut seen = std::collections::HashSet::new();
-        self.enabled_packs.retain(|id| {
+        let is_safe_asset_id = |id: &str| {
             !id.is_empty()
                 && id.len() <= 200
-                && !id.contains(['/', '\\'])
-                && seen.insert(id.clone())
-        });
+                && !id.contains(['/', '\\', ':'])
+                && !id.contains("..")
+                && !id.chars().any(char::is_control)
+                && !id.starts_with('.')
+                && !id.ends_with('.')
+        };
+
+        // Pack ids are plain file names, each at most once.
+        let mut seen = std::collections::HashSet::new();
+        self.enabled_packs
+            .retain(|id| is_safe_asset_id(id) && seen.insert(id.clone()));
 
         // Patch ids are plain file names, each at most once.
         let mut seen_patches = std::collections::HashSet::new();
-        self.enabled_patches.retain(|id| {
-            !id.is_empty()
-                && id.len() <= 200
-                && !id.contains(['/', '\\'])
-                && seen_patches.insert(id.clone())
-        });
+        self.enabled_patches
+            .retain(|id| is_safe_asset_id(id) && seen_patches.insert(id.clone()));
 
         // Hubs: normalize URLs, filter out invalid/duplicate URLs.
         let mut seen_hubs = std::collections::HashSet::new();

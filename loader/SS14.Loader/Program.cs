@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -107,7 +108,7 @@ internal class Program : IDisposable
 
                 overlayApi = new ZipFileApi(overlayArchive, "");
                 // Put this *before* the game's regular installation so it masks files.
-                extraMounts = [new ApiMount(overlayApi, "/"), ..extraMounts ?? []];
+                extraMounts = [new ApiMount(new LocaleOnlyFileApi(overlayApi), "/"), ..extraMounts ?? []];
             }
 
             var args = new MainArgs(_engineArgs, _fileApi, redialApi, extraMounts);
@@ -264,4 +265,44 @@ internal class Program : IDisposable
             return 4;
         }
     }
+}
+
+internal sealed class LocaleOnlyFileApi : IFileApi
+{
+    private readonly IFileApi _inner;
+
+    public LocaleOnlyFileApi(IFileApi inner)
+    {
+        _inner = inner;
+    }
+
+    private static bool IsAllowedPath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return false;
+
+        if (path.Contains("..", StringComparison.Ordinal)
+            || path.Contains('\\')
+            || path.Contains(':')
+            || path.Contains('\0'))
+        {
+            return false;
+        }
+
+        return path.StartsWith("Locale/", StringComparison.OrdinalIgnoreCase)
+            && path.EndsWith(".ftl", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool TryOpen(string path, [NotNullWhen(true)] out Stream? stream)
+    {
+        if (!IsAllowedPath(path))
+        {
+            stream = null;
+            return false;
+        }
+
+        return _inner.TryOpen(path, out stream);
+    }
+
+    public IEnumerable<string> AllFiles => _inner.AllFiles.Where(IsAllowedPath);
 }

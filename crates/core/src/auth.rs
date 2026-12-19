@@ -160,6 +160,7 @@ impl AuthClient {
         password: &str,
         tfa_code: Option<&str>,
     ) -> Result<AuthenticateOutcome> {
+        self.ensure_https_urls()?;
         let body = AuthenticateRequest {
             username: match who {
                 Identity::Username(n) => Some(n),
@@ -180,6 +181,10 @@ impl AuthClient {
                 |status| status.is_success() || status == StatusCode::UNAUTHORIZED,
             )
             .await?;
+
+        if resp.status().is_redirection() {
+            return Err(unexpected_status(&resp));
+        }
 
         match resp.status() {
             s if s.is_success() => {
@@ -212,6 +217,7 @@ impl AuthClient {
     /// Asks for a longer-lived token. `None` means the server no longer accepts this one: the
     /// account has to log in again.
     pub async fn refresh(&self, token: &Token) -> Result<Option<(Token, OffsetDateTime)>> {
+        self.ensure_https_urls()?;
         let body = TokenRequest {
             token: token.expose(),
         };
@@ -223,6 +229,10 @@ impl AuthClient {
                 |status| status.is_success() || status == StatusCode::UNAUTHORIZED,
             )
             .await?;
+
+        if resp.status().is_redirection() {
+            return Err(unexpected_status(&resp));
+        }
 
         match resp.status() {
             s if s.is_success() => {
@@ -236,6 +246,7 @@ impl AuthClient {
 
     /// Is the token still accepted?
     pub async fn check(&self, token: &Token) -> Result<bool> {
+        self.ensure_https_urls()?;
         let mut value =
             HeaderValue::from_str(&format!("SS14Auth {}", token.expose())).map_err(|_| {
                 Error::Other("the token contains characters that cannot be sent".into())
@@ -253,6 +264,10 @@ impl AuthClient {
             })
             .await?;
 
+        if resp.status().is_redirection() {
+            return Err(unexpected_status(&resp));
+        }
+
         match resp.status() {
             s if s.is_success() => Ok(true),
             StatusCode::UNAUTHORIZED => Ok(false),
@@ -263,6 +278,7 @@ impl AuthClient {
     /// Invalidates the token on the server. A failure only means the token stays valid until it
     /// expires; callers should still forget it locally.
     pub async fn logout(&self, token: &Token) -> Result<()> {
+        self.ensure_https_urls()?;
         let body = TokenRequest {
             token: token.expose(),
         };
@@ -274,12 +290,44 @@ impl AuthClient {
                 |status| status.is_success(),
             )
             .await?;
+        if resp.status().is_redirection() {
+            return Err(unexpected_status(&resp));
+        }
         if resp.status().is_success() {
             Ok(())
         } else {
             Err(unexpected_status(&resp))
         }
     }
+
+    fn ensure_https_urls(&self) -> Result<()> {
+        for url in self.urls.urls() {
+            if !is_allowed_auth_url(url) {
+                return Err(Error::Other(format!(
+                    "auth server URL must use https://: {}",
+                    crate::http::sanitize_url(url)
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_allowed_auth_url(raw: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if !u.has_host() {
+        return false;
+    }
+    if u.scheme() == "https" {
+        return true;
+    }
+    #[cfg(test)]
+    if u.scheme() == "http" && matches!(u.host_str(), Some("127.0.0.1" | "localhost")) {
+        return true;
+    }
+    false
 }
 
 fn unexpected_status(resp: &Response) -> Error {
@@ -591,5 +639,17 @@ mod tests {
             good,
             "a mirror answering 5xx must not become the auth server"
         );
+    }
+
+    #[tokio::test]
+    async fn non_https_remote_auth_url_is_rejected() {
+        let c = client_for("http://evil.example/");
+        assert!(c
+            .authenticate(Identity::Username("Player"), "pw", None)
+            .await
+            .is_err());
+        assert!(c.refresh(&Token::new("old")).await.is_err());
+        assert!(c.check(&Token::new("old")).await.is_err());
+        assert!(c.logout(&Token::new("old")).await.is_err());
     }
 }

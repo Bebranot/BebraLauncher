@@ -29,6 +29,8 @@ const CLEARED_ENV: &[&str] = &[
     "SS14_LOADER_CONTENT_VERSION",
     "SS14_LOADER_OVERLAY_ZIP",
     "SS14_LOADER_PATCHES",
+    "SS14_LOADER_PATCH_HASHES",
+    "SS14_LOADER_CONTENT_POOL_SIZE",
     "SS14_DISABLE_SIGNING",
     "SS14_LAUNCHER_PATH",
     "SS14_LOG_CLIENT",
@@ -37,6 +39,10 @@ const CLEARED_ENV: &[&str] = &[
     "BEBRA_PERF_OUTLINE",
     "BEBRA_PERF_STATUS_ICONS",
     "BEBRA_PATCH_BACKEND",
+    "BEBRA_PATCH_LOG",
+    "BEBRA_BENCH_LOG",
+    "BEBRA_BENCH_DURATION",
+    "BEBRA_BENCH_WARMUP",
     PRESENCE_FILE_ENV,
     "DOTNET_gcServer",
     "DOTNET_GCNoAffinitize",
@@ -46,6 +52,14 @@ const CLEARED_ENV: &[&str] = &[
     "DOTNET_TC_QuickJitForLoops",
     "BEBRA_OPTIMIZE",
     "DOTNET_ROLL_FORWARD",
+    "DOTNET_STARTUP_HOOKS",
+    "CORECLR_ENABLE_PROFILING",
+    "CORECLR_PROFILER",
+    "CORECLR_PROFILER_PATH",
+    "CORECLR_PROFILER_PATH_64",
+    "DOTNET_ADDITIONAL_DEPS",
+    "DOTNET_SHARED_STORE",
+    "DOTNET_HOST_PATH",
 ];
 
 /// Values passed to the client so it can prove who the player is. The token is a secret:
@@ -611,8 +625,10 @@ pub fn build_command(spec: &LaunchSpec) -> LaunchCommand {
         ("engine_version", non_empty(&b.engine_version)),
     ] {
         if let Some(v) = value {
-            args.push("--cvar".into());
-            args.push(format!("build.{name}={v}"));
+            if v.len() <= 2048 && !v.chars().any(char::is_control) {
+                args.push("--cvar".into());
+                args.push(format!("build.{name}={v}"));
+            }
         }
     }
 
@@ -649,7 +665,18 @@ pub fn build_command(spec: &LaunchSpec) -> LaunchCommand {
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>()
             .join(";");
+        let hashes = spec
+            .patches
+            .iter()
+            .map(|p| {
+                std::fs::read(p)
+                    .map(|bytes| crate::hash::to_hex(&crate::hash::sha256(&bytes)))
+                    .unwrap_or_else(|_| "missing".into())
+            })
+            .collect::<Vec<_>>()
+            .join(";");
         env.push(("SS14_LOADER_PATCHES".into(), joined));
+        env.push(("SS14_LOADER_PATCH_HASHES".into(), hashes));
     }
     if let Some(path) = &spec.launcher_path {
         env.push(("SS14_LAUNCHER_PATH".into(), path.display().to_string()));
@@ -853,6 +880,9 @@ pub fn spawn(cmd: &LaunchCommand, stdout_log: &Path, stderr_log: &Path) -> Resul
     let err = open_log(stderr_log)?;
 
     let mut c = Command::new(&cmd.program);
+    if let Some(dir) = cmd.program.parent().filter(|d| d.is_dir()) {
+        c.current_dir(dir);
+    }
     c.args(&cmd.args)
         .stdin(Stdio::null())
         .stdout(out)
@@ -1453,14 +1483,32 @@ mod tests {
 
     #[test]
     fn patches_set_loader_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("A.dll");
+        let b = tmp.path().join("B.dll");
+        std::fs::write(&a, b"patch-a").unwrap();
+        std::fs::write(&b, b"patch-b").unwrap();
+
         let mut s = spec();
-        s.patches = vec![
-            PathBuf::from(r"C:\patches\A.dll"),
-            PathBuf::from(r"C:\patches\B.dll"),
-        ];
+        s.patches = vec![a.clone(), b.clone()];
         let cmd = build_command(&s);
         let val = env_of(&cmd, "SS14_LOADER_PATCHES").unwrap();
-        assert!(val.contains(r"C:\patches\A.dll;C:\patches\B.dll"));
+        assert_eq!(val, format!("{};{}", a.display(), b.display()));
+
+        let hashes = env_of(&cmd, "SS14_LOADER_PATCH_HASHES").unwrap();
+        let expected_a = crate::hash::to_hex(&crate::hash::sha256(b"patch-a"));
+        let expected_b = crate::hash::to_hex(&crate::hash::sha256(b"patch-b"));
+        assert_eq!(hashes, format!("{expected_a};{expected_b}"));
+    }
+
+    #[test]
+    fn build_cvars_reject_control_chars_and_oversized_values() {
+        let mut s = spec();
+        s.build.fork_id = "bad\nfork".into();
+        s.build.version = "v".repeat(2049);
+        let cmd = build_command(&s);
+        assert_eq!(cvar_of(&cmd, "build.fork_id"), None);
+        assert_eq!(cvar_of(&cmd, "build.version"), None);
     }
 
     #[test]

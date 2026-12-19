@@ -94,8 +94,15 @@ pub fn report(dirs: &DataDirs) -> StorageReport {
 
 /// Removes a file or folder; returns how many bytes that freed (0 if it failed).
 fn remove_quietly(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
     let size = size_of(path);
-    let ok = if path.is_dir() {
+    let ok = if meta.file_type().is_symlink() {
+        std::fs::remove_file(path)
+            .or_else(|_| std::fs::remove_dir(path))
+            .is_ok()
+    } else if meta.is_dir() {
         std::fs::remove_dir_all(path).is_ok()
     } else {
         std::fs::remove_file(path).is_ok()

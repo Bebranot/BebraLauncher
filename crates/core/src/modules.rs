@@ -3,7 +3,7 @@
 //! A build lists the modules it needs in `manifest.yml`. Each module is a signed zip that is
 //! unpacked into `modules/<name>/<version>/`; the client finds it through `ROBUST_MODULE_<NAME>`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use ed25519_dalek::VerifyingKey;
@@ -29,6 +29,8 @@ struct InstalledMarker {
     sha256: String,
     files: u64,
     bytes: u64,
+    #[serde(default)]
+    files_sha256: BTreeMap<String, String>,
 }
 
 /// The parts of a build's `manifest.yml` the launcher cares about. Other keys are ignored.
@@ -264,6 +266,15 @@ pub async fn install_module(
         downloaded,
     };
 
+    let is_insecure = index
+        .modules
+        .get(name)
+        .and_then(|d| d.versions.get(version))
+        .is_some_and(|v| v.insecure);
+    if is_insecure {
+        return Err(Error::Other(format!("{name} {version} is marked insecure")));
+    }
+
     // The index decides what the folder must contain. If the version has meanwhile disappeared
     // from the index, an intact folder is still usable: refusing to launch would be worse.
     let build = match index.resolve(name, version, preferred_rids()) {
@@ -322,10 +333,14 @@ fn unique_suffix() -> (u32, u128) {
 
 /// Is `dir` a finished install of the module zip with `expected_sha` (if given)?
 ///
-/// The marker alone is not trusted: the number and total size of the files are compared with it,
-/// so a folder whose files were deleted, added or edited is installed again.
+/// The marker alone is not trusted: every regular file's relative path and SHA-256 are compared
+/// with it (and symlinks are rejected), so a folder whose files were deleted, added or edited
+/// — even with the same byte length — is installed again.
 fn verified_install(dir: &Path, expected_sha: Option<&str>) -> Result<bool> {
-    if !dir.is_dir() {
+    let Ok(dir_meta) = std::fs::symlink_metadata(dir) else {
+        return Ok(false);
+    };
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
         return Ok(false);
     }
     let Ok(text) = std::fs::read(dir.join(DONE_MARKER)) else {
@@ -339,20 +354,41 @@ fn verified_install(dir: &Path, expected_sha: Option<&str>) -> Result<bool> {
             return Ok(false);
         }
     }
-    let (files, bytes) = match dir_totals(dir) {
-        Ok(v) => v,
-        Err(_) => return Ok(false),
-    };
-    Ok(files == marker.files && bytes == marker.bytes)
+    // Legacy markers without per-file hashes must reinstall once so hashes are recorded.
+    if marker.files > 0 && marker.files_sha256.is_empty() {
+        return Ok(false);
+    }
+    if marker.files_sha256.len() as u64 != marker.files {
+        return Ok(false);
+    }
+
+    let mut actual_files = BTreeMap::new();
+    let mut actual_bytes = 0u64;
+    if collect_dir_files(dir, dir, &mut actual_files, &mut actual_bytes).is_err() {
+        return Ok(false);
+    }
+    if actual_files.len() as u64 != marker.files || actual_bytes != marker.bytes {
+        return Ok(false);
+    }
+    Ok(actual_files.iter().all(|(path, sha)| {
+        marker
+            .files_sha256
+            .get(path)
+            .is_some_and(|expected| expected.eq_ignore_ascii_case(sha))
+    }))
 }
 
 /// Writes the finished-install marker with what was unpacked.
 fn write_marker(dir: &Path, sha256: &str) -> Result<()> {
-    let (files, bytes) = dir_totals(dir)?;
+    let mut files_sha256 = BTreeMap::new();
+    let mut bytes = 0u64;
+    collect_dir_files(dir, dir, &mut files_sha256, &mut bytes)?;
+    let files = files_sha256.len() as u64;
     let marker = InstalledMarker {
         sha256: sha256.to_ascii_lowercase(),
         files,
         bytes,
+        files_sha256,
     };
     let text = serde_json::to_vec(&marker)
         .map_err(|e| Error::Other(format!("cannot write the module marker: {e}")))?;
@@ -360,26 +396,63 @@ fn write_marker(dir: &Path, sha256: &str) -> Result<()> {
     Ok(())
 }
 
-/// Number of files and their total size under `dir`, not counting the marker itself.
-fn dir_totals(dir: &Path) -> Result<(u64, u64)> {
-    let mut files = 0u64;
-    let mut bytes = 0u64;
-    for entry in std::fs::read_dir(dir)? {
+/// Walks `cur` under `root`, rejecting symlinks and recording lowercase SHA-256 for every regular
+/// file (excluding `DONE_MARKER` at `root`).
+fn collect_dir_files(
+    root: &Path,
+    cur: &Path,
+    out: &mut BTreeMap<String, String>,
+    total_bytes: &mut u64,
+) -> Result<()> {
+    for entry in std::fs::read_dir(cur)? {
         let entry = entry?;
-        if entry.file_name() == DONE_MARKER {
+        if cur == root && entry.file_name() == DONE_MARKER {
             continue;
         }
-        let meta = entry.metadata()?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            return Err(Error::Other(format!(
+                "symlink is not allowed in module folder: {}",
+                path.display()
+            )));
+        }
         if meta.is_dir() {
-            let (f, b) = dir_totals(&entry.path())?;
-            files += f;
-            bytes += b;
+            collect_dir_files(root, &path, out, total_bytes)?;
         } else if meta.is_file() {
-            files += 1;
-            bytes += meta.len();
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|e| Error::Other(format!("bad module file path: {e}")))?;
+            let rel_key = rel.to_string_lossy().replace('\\', "/");
+            let sha = sha256_file_hex(&path)?;
+            *total_bytes += meta.len();
+            out.insert(rel_key, sha);
+        } else {
+            return Err(Error::Other(format!(
+                "unsupported entry type in module folder: {}",
+                path.display()
+            )));
         }
     }
-    Ok((files, bytes))
+    Ok(())
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+    Ok(to_hex(&digest))
 }
 
 /// Where a module install puts its files: the download, the folder being unpacked and the final
@@ -468,10 +541,21 @@ fn commit_unpack(tmp: &Path, dir: &Path) -> Result<()> {
 /// Unpacks `zip_path` into `dest`. Entries that would land outside `dest` make the whole unpack
 /// fail: a signed module has no reason to contain them.
 pub fn unpack_zip(zip_path: &Path, dest: &Path) -> Result<()> {
+    const MAX_ZIP_ENTRIES: usize = 10_000;
+    const MAX_ZIP_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+    const MAX_ZIP_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
     let file = std::fs::File::open(zip_path)?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|e| Error::Other(format!("bad module zip: {e}")))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(Error::Other(format!(
+            "module zip has too many entries ({}, max {MAX_ZIP_ENTRIES})",
+            archive.len()
+        )));
+    }
 
+    let mut total_written: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -494,8 +578,17 @@ pub fn unpack_zip(zip_path: &Path, dest: &Path) -> Result<()> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let remaining_total = MAX_ZIP_TOTAL_BYTES.saturating_sub(total_written);
+        let limit = MAX_ZIP_ENTRY_BYTES.min(remaining_total);
         let mut out = std::fs::File::create(&target)?;
-        std::io::copy(&mut entry, &mut out)?;
+        let mut limited = std::io::Read::take(&mut entry, limit + 1);
+        let written = std::io::copy(&mut limited, &mut out)?;
+        if written > limit {
+            return Err(Error::Other(
+                "module zip exceeds uncompressed size limit".into(),
+            ));
+        }
+        total_written += written;
     }
     Ok(())
 }
@@ -990,5 +1083,58 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         assert_eq!(std::fs::read_dir(f.dirs.scratch()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn insecure_module_is_rejected_even_if_cached() {
+        let zip = module_zip();
+        let f = fixture(
+            zip.clone(),
+            to_hex(&sha256(&zip)),
+            sign_hex(&test_key(), &zip),
+        )
+        .await;
+        let installed = install(&f).await.unwrap();
+        assert!(verified_install(&installed.dir, None).unwrap());
+
+        let insecure_index: ModuleIndex = serde_json::from_str(
+            r#"{"modules": {"Robust.Client.WebView": {"versions": {"0.90.0": {"insecure": true, "platforms": {"win-x64": {"url": "u", "sha256": "00", "sig": "AA"}}}}}}}"#,
+        )
+        .unwrap();
+        let client = build_client().unwrap();
+        let err = install_module(
+            &client,
+            &insecure_index,
+            &f.dirs,
+            "Robust.Client.WebView",
+            "0.90.0",
+            &test_key().verifying_key(),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("insecure"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn same_size_tampered_file_triggers_redownload() {
+        let zip = module_zip();
+        let f = fixture(
+            zip.clone(),
+            to_hex(&sha256(&zip)),
+            sign_hex(&test_key(), &zip),
+        )
+        .await;
+        let m = install(&f).await.unwrap();
+        assert!(m.downloaded);
+
+        let exe = m.dir.join("Robust.Client.WebView.exe");
+        assert_eq!(std::fs::read(&exe).unwrap().len(), 7);
+        std::fs::write(&exe, b"XX fake").unwrap();
+        assert!(!verified_install(&m.dir, None).unwrap());
+
+        let again = install(&f).await.unwrap();
+        assert!(again.downloaded);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"MZ fake");
     }
 }

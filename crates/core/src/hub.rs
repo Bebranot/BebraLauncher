@@ -180,8 +180,13 @@ pub async fn list_servers_from_hubs(
     }
 
     let mut join_set = tokio::task::JoinSet::new();
+    let mut last_err = None;
 
     for url in hub_urls {
+        if !is_valid_hub_url(url) {
+            last_err = Some(hub_failure(url, &Error::Other("invalid hub URL".into())));
+            continue;
+        }
         let u = url.clone();
         let c = client.clone();
         join_set.spawn(async move {
@@ -199,7 +204,6 @@ pub async fn list_servers_from_hubs(
 
     let mut all_entries: std::collections::HashMap<String, HubServerEntry> =
         std::collections::HashMap::new();
-    let mut last_err = None;
     let mut success_count = 0;
 
     while let Some(res) = join_set.join_next().await {
@@ -463,5 +467,17 @@ mod tests {
             .to_string();
         assert!(!err.contains("secret"), "{err}");
         assert!(err.contains("127.0.0.1"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn remote_http_hub_url_is_rejected() {
+        use crate::http::build_client;
+
+        let hub = "http://evil.example/".to_string();
+        let err = list_servers_from_hubs(&build_client().unwrap(), &[hub])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("invalid hub URL"), "{err}");
     }
 }

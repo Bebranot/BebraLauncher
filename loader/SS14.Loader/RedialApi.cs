@@ -23,20 +23,37 @@ internal sealed class RedialApi : IRedialApi
         "SS14_LOADER_CONTENT_DB",
         "SS14_LOADER_CONTENT_VERSION",
         "SS14_LOADER_OVERLAY_ZIP",
+        "SS14_LOADER_PATCHES",
+        "SS14_LOADER_PATCH_HASHES",
+        "SS14_LOADER_CONTENT_POOL_SIZE",
         "SS14_DISABLE_SIGNING",
         "SS14_LAUNCHER_PATH",
         "SS14_LOG_CLIENT",
         "BEBRA_HWID_MODERN",
         "BEBRA_HWID_LEGACY",
+        "BEBRA_PERF_OUTLINE",
+        "BEBRA_PERF_STATUS_ICONS",
+        "BEBRA_PATCH_BACKEND",
+        "BEBRA_PRESENCE_FILE",
+        "BEBRA_OPTIMIZE",
+        "BEBRA_PATCH_LOG",
 
         // .NET config
+        "DOTNET_ROOT",
         "DOTNET_MULTILEVEL_LOOKUP",
+        "DOTNET_STARTUP_HOOKS",
+        "CORECLR_ENABLE_PROFILING",
+        "CORECLR_PROFILER",
+        "CORECLR_PROFILER_PATH",
+        "CORECLR_PROFILER_PATH_64",
 
         // .NET performance config.
         "DOTNET_TieredPGO",
         "DOTNET_TC_QuickJitForLoops",
         "DOTNET_ReadyToRun",
         "DOTNET_gcServer",
+        "DOTNET_GCNoAffinitize",
+        "DOTNET_GCRetainVM",
     ];
 
     private readonly string _launcher;

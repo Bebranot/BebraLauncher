@@ -66,8 +66,15 @@ pub async fn read_json_limited<T: DeserializeOwned>(
     }
     let mut resp = resp;
     let mut body = Vec::new();
+    let deadline = tokio::time::Instant::now() + idle_timeout.saturating_mul(4);
     loop {
-        let chunk = tokio::time::timeout(idle_timeout, resp.chunk())
+        let Some(remaining) = deadline.checked_duration_since(tokio::time::Instant::now()) else {
+            return Err(Error::Other("the response body timed out".into()));
+        };
+        if remaining.is_zero() {
+            return Err(Error::Other("the response body timed out".into()));
+        }
+        let chunk = tokio::time::timeout(remaining.min(idle_timeout), resp.chunk())
             .await
             .map_err(|_| Error::Other("the response body timed out".into()))??;
         let Some(chunk) = chunk else {
@@ -84,16 +91,58 @@ pub async fn read_json_limited<T: DeserializeOwned>(
         .map_err(|e| Error::Other(format!("the response is not valid JSON: {e}")))
 }
 
+/// Checks whether a redirect from `previous_schemes` to `target_scheme` is allowed.
+fn validate_redirect_scheme(
+    previous_schemes: &[&str],
+    target_scheme: &str,
+) -> std::result::Result<(), &'static str> {
+    if target_scheme != "http" && target_scheme != "https" {
+        return Err("refused redirect to non-HTTP scheme");
+    }
+    if previous_schemes.last().copied() == Some("https") && target_scheme != "https" {
+        return Err("refused HTTPS-to-HTTP redirect");
+    }
+    Ok(())
+}
+
 /// Like [`build_client`], optionally sending everything through a proxy. This is for the
 /// launcher's own requests (server list, login, downloads); the game connects by itself.
 pub fn build_client_with_proxy(proxy: Option<&str>) -> Result<Client> {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        let prev: Vec<&str> = attempt.previous().iter().map(|u| u.scheme()).collect();
+        if let Err(msg) = validate_redirect_scheme(&prev, attempt.url().scheme()) {
+            return attempt.error(msg);
+        }
+        attempt.follow()
+    });
+    build_client_inner(proxy, policy)
+}
+
+/// Like [`build_client_with_proxy`], but never follows HTTP redirects.
+pub fn build_no_redirect_client_with_proxy(proxy: Option<&str>) -> Result<Client> {
+    build_client_inner(proxy, reqwest::redirect::Policy::none())
+}
+
+/// Like [`build_client`], but never follows HTTP redirects.
+pub fn build_no_redirect_client() -> Result<Client> {
+    build_no_redirect_client_with_proxy(None)
+}
+
+fn build_client_inner(
+    proxy: Option<&str>,
+    redirect_policy: reqwest::redirect::Policy,
+) -> Result<Client> {
     let mut builder = Client::builder()
         .user_agent(concat!("BebraLauncher/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .tcp_nodelay(true)
         .http2_adaptive_window(true)
         .pool_max_idle_per_host(10)
-        .pool_idle_timeout(Duration::from_secs(90));
+        .pool_idle_timeout(Duration::from_secs(90))
+        .redirect(redirect_policy);
     if let Some(url) = proxy.map(str::trim).filter(|p| !p.is_empty()) {
         if !is_valid_proxy(url) {
             return Err(Error::Other(format!(
@@ -642,6 +691,86 @@ mod tests {
         let stalled = spawn_raw("HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", true).await;
         let resp = build_client().unwrap().get(stalled).send().await.unwrap();
         let err = read_json_limited::<serde_json::Value>(resp, 1024, Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+    }
+
+    #[test]
+    fn redirect_policy_rejects_https_downgrade_and_non_http_schemes() {
+        assert!(validate_redirect_scheme(&["https"], "https").is_ok());
+        assert!(validate_redirect_scheme(&["http"], "https").is_ok());
+        assert!(validate_redirect_scheme(&["http"], "http").is_ok());
+
+        assert_eq!(
+            validate_redirect_scheme(&["https"], "http"),
+            Err("refused HTTPS-to-HTTP redirect")
+        );
+        assert_eq!(
+            validate_redirect_scheme(&["http"], "ftp"),
+            Err("refused redirect to non-HTTP scheme")
+        );
+        assert_eq!(
+            validate_redirect_scheme(&["https"], "file"),
+            Err("refused redirect to non-HTTP scheme")
+        );
+    }
+
+    #[tokio::test]
+    async fn no_redirect_client_does_not_follow_redirects() {
+        let redir = spawn_raw(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            false,
+        )
+        .await;
+        let resp = build_no_redirect_client()
+            .unwrap()
+            .get(&redir)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FOUND);
+
+        let ftp_redir = spawn_raw(
+            "HTTP/1.1 302 Found\r\nLocation: ftp://example.com/a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            false,
+        )
+        .await;
+        assert!(build_client()
+            .unwrap()
+            .get(&ftp_redir)
+            .send()
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn slow_loris_body_hits_overall_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n{\"a\":\"")
+                .await;
+            for _ in 0..100 {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                if sock.write_all(b"x").await.is_err() {
+                    break;
+                }
+            }
+        });
+        let resp = build_client()
+            .unwrap()
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap();
+        let err = read_json_limited::<serde_json::Value>(resp, 4096, Duration::from_millis(60))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("timed out"), "{err}");

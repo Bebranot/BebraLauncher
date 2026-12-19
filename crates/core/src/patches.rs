@@ -24,8 +24,8 @@ pub struct PatchInfo {
     pub file_size: u64,
     /// SHA-256 of the file (hex), as it is now.
     pub sha256: String,
-    /// Whether the recorded hash matches the file. A patch without a record (installed by an
-    /// older version) is reported as unverified once and recorded on the next launch.
+    /// Whether the recorded hash matches the file. A patch without a record is reported as
+    /// unverified and is not loaded until recorded.
     pub verified: bool,
 }
 
@@ -137,21 +137,21 @@ pub fn scan_patches(dirs: &DataDirs) -> Result<Vec<PatchInfo>> {
 pub struct ResolvedPatches {
     /// Files that are safe to load: their hash matches what was installed.
     pub paths: Vec<PathBuf>,
+    /// Lowercase hex SHA-256 hashes matching `paths` 1:1.
+    pub hashes: Vec<String>,
     /// Files that changed after installation (or were replaced) and are therefore not loaded.
     pub rejected: Vec<String>,
-    /// Files with no recorded hash (installed by an older version); loaded, but the UI warns.
+    /// Files with no recorded hash; not loaded.
     pub unverified: Vec<String>,
 }
 
 /// Resolves enabled patch IDs into existing full paths and checks them against the manifest.
 ///
-/// A file whose hash does not match the recorded one is *not* returned in `paths`: something
-/// replaced it after the launcher installed it. A file with no record is accepted once and its
-/// hash is recorded, so an existing installation keeps working after an upgrade.
+/// A file whose hash does not match the recorded one or has no record in `manifest.json` is
+/// *not* returned in `paths`.
 pub fn resolve_verified(dirs: &DataDirs, enabled: &[String]) -> ResolvedPatches {
     let folder = dirs.patches();
-    let mut manifest = read_manifest(dirs);
-    let mut dirty = false;
+    let manifest = read_manifest(dirs);
     let mut out = ResolvedPatches::default();
     for id in enabled {
         let clean = id.trim();
@@ -169,27 +169,11 @@ pub fn resolve_verified(dirs: &DataDirs, enabled: &[String]) -> ResolvedPatches 
         match manifest.patches.get(clean) {
             Some(record) if record.sha256 == sha256 && record.size == size => {
                 out.paths.push(path);
+                out.hashes.push(sha256);
             }
             Some(_) => out.rejected.push(clean.to_string()),
-            None => {
-                manifest
-                    .patches
-                    .insert(clean.to_string(), PatchRecord { sha256, size });
-                dirty = true;
-                out.unverified.push(clean.to_string());
-                out.paths.push(path);
-            }
+            None => out.unverified.push(clean.to_string()),
         }
-    }
-    if dirty && write_manifest(dirs, &manifest).is_err() {
-        // The check still happened; the record is simply written again next time.
-        let known: Vec<String> = manifest
-            .patches
-            .keys()
-            .filter(|k| !out.unverified.contains(k))
-            .cloned()
-            .collect();
-        out.unverified.extend(known);
     }
     out
 }
@@ -208,6 +192,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// Resolves enabled patch IDs into existing full paths without checking hashes.
+#[cfg(test)]
 pub fn resolve_patches(dirs: &DataDirs, enabled: &[String]) -> Vec<PathBuf> {
     let folder = dirs.patches();
     enabled
@@ -270,6 +255,7 @@ mod tests {
         let enabled = ["Translator.dll".to_string()];
         let first = resolve_verified(&dirs, &enabled);
         assert_eq!(first.paths, [file.as_path()]);
+        assert_eq!(first.hashes.len(), 1);
         assert!(first.rejected.is_empty());
         assert!(first.unverified.is_empty());
 
@@ -288,13 +274,17 @@ mod tests {
 
         let enabled = ["Legacy.dll".to_string()];
         let first = resolve_verified(&dirs, &enabled);
-        assert_eq!(first.paths, [file.as_path()]);
-        assert_eq!(first.unverified, ["Legacy.dll"], "the UI warns once");
+        assert!(first.paths.is_empty(), "unverified patch must not load");
+        assert!(first.hashes.is_empty());
+        assert_eq!(first.unverified, ["Legacy.dll"]);
         assert!(first.rejected.is_empty());
+        assert!(!manifest_path(&dirs).exists());
 
+        record_installed(&dirs, "Legacy.dll", b"installed by an older version").unwrap();
         let second = resolve_verified(&dirs, &enabled);
-        assert_eq!(second.paths.len(), 1);
-        assert!(second.unverified.is_empty(), "now it has a recorded hash");
+        assert_eq!(second.paths, [file.as_path()]);
+        assert_eq!(second.hashes.len(), 1);
+        assert!(second.unverified.is_empty());
 
         forget(&dirs, "Legacy.dll").unwrap();
         assert!(!std::fs::read_to_string(manifest_path(&dirs))

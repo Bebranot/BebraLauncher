@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Security.Cryptography;
 
 namespace SS14.Loader;
 
@@ -15,7 +16,6 @@ internal static class PatchManager
     private static readonly HashSet<Type> _initializedEntryPoints = new();
     private static readonly HashSet<Type> _executedPostInit = new();
     private static readonly HashSet<Type> _appliedPatchTypes = new();
-    private static readonly HashSet<string> _patchDirectories = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<Type, int> _entryPointAttempts = new();
     private static readonly Dictionary<Type, int> _postInitAttempts = new();
     private static readonly Dictionary<Type, int> _patchAttempts = new();
@@ -51,6 +51,7 @@ internal static class PatchManager
     public static void Init(Assembly clientAssembly)
     {
         string[] patchPaths;
+        string[] patchHashes;
         lock (_lock)
         {
             _robustClient = clientAssembly;
@@ -61,6 +62,21 @@ internal static class PatchManager
             patchPaths = envPatches.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (patchPaths.Length == 0)
                 return;
+
+            var envHashes = Environment.GetEnvironmentVariable("SS14_LOADER_PATCH_HASHES");
+            if (string.IsNullOrWhiteSpace(envHashes))
+            {
+                PatchLog.Write("[BebraLoader] Refusing to load patches: SS14_LOADER_PATCH_HASHES is missing.");
+                return;
+            }
+
+            patchHashes = envHashes.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (patchHashes.Length != patchPaths.Length)
+            {
+                PatchLog.Write("[BebraLoader] Refusing to load patches: SS14_LOADER_PATCH_HASHES count ({0}) does not match SS14_LOADER_PATCHES count ({1}).",
+                    patchHashes.Length, patchPaths.Length);
+                return;
+            }
 
             // Register assembly resolvers BEFORE loading any patch assemblies.
             // This ensures patches that reference Content.Client, Content.Shared, or local dependencies can resolve them.
@@ -77,27 +93,51 @@ internal static class PatchManager
         RunEngineHarmonyGuard(clientAssembly);
         HarmonyBridge.Create("BebraLauncher.ClientPatcher");
 
-        foreach (var path in patchPaths)
+        for (var i = 0; i < patchPaths.Length; i++)
         {
+            var path = patchPaths[i];
+            var expectedHashHex = patchHashes[i];
+
             if (!File.Exists(path))
             {
                 PatchLog.Write("[BebraLoader] Warning: patch file not found: {0}", path);
                 continue;
             }
 
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir))
+            byte[] expectedHash;
+            try
             {
-                lock (_lock)
-                {
-                    _patchDirectories.Add(dir);
-                }
+                expectedHash = Convert.FromHexString(expectedHashHex);
+            }
+            catch (FormatException)
+            {
+                PatchLog.Write("[BebraLoader] Refusing to load patch {0}: invalid expected hash format.", path);
+                continue;
+            }
+
+            byte[] bytes;
+            try
+            {
+                bytes = File.ReadAllBytes(path);
+            }
+            catch (Exception ex)
+            {
+                PatchLog.Write("[BebraLoader] Error reading patch {0}: {1}", path, ex);
+                continue;
+            }
+
+            var actualHash = SHA256.HashData(bytes);
+            if (expectedHash.Length != actualHash.Length || !CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
+            {
+                PatchLog.Write("[BebraLoader] Refusing to load patch {0}: SHA-256 hash mismatch.", path);
+                continue;
             }
 
             try
             {
                 // Loading fires OnAssemblyLoad, which only queues work; nothing runs here yet.
-                var asm = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+                using var stream = new MemoryStream(bytes, writable: false);
+                var asm = AssemblyLoadContext.Default.LoadFromStream(stream);
                 lock (_lock)
                 {
                     _loadedPatches.Add(asm);
@@ -241,28 +281,6 @@ internal static class PatchManager
             catch
             {
                 // Ignore assemblies whose name cannot be retrieved
-            }
-        }
-
-        // 3. Scan patch directories for dependencies. Snapshot under the lock: Init adds
-        // directories while other threads may already be resolving assemblies.
-        string[] patchDirectories;
-        lock (_lock)
-            patchDirectories = _patchDirectories.ToArray();
-
-        foreach (var dir in patchDirectories)
-        {
-            var candidate = Path.Combine(dir, name + ".dll");
-            if (File.Exists(candidate))
-            {
-                try
-                {
-                    return AssemblyLoadContext.Default.LoadFromAssemblyPath(candidate);
-                }
-                catch
-                {
-                    // Ignore load errors for candidate
-                }
             }
         }
 

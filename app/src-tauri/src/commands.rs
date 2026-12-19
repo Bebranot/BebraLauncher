@@ -857,6 +857,12 @@ pub fn start_play(
             resolved.rejected.join(", ")
         ));
     }
+    if !resolved.unverified.is_empty() {
+        crate::applog::line(&format!(
+            "patches not loaded, no recorded hash in manifest: {}",
+            resolved.unverified.join(", ")
+        ));
+    }
     let hwid = settings
         .hwid_current
         .as_deref()
@@ -990,10 +996,7 @@ fn redial_connect(app: &AppHandle, address: String, reason: Option<String>) {
         return;
     }
     // Same account as the last game; no account means a guest.
-    let account = state
-        .settings
-        .lock()
-        .unwrap()
+    let account = crate::lock_or_recover(&state.settings)
         .last_account
         .as_deref()
         .and_then(|a| a.parse::<Uuid>().ok());

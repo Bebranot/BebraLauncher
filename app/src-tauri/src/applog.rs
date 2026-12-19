@@ -35,7 +35,8 @@ pub fn line(text: &str) {
     let Some(path) = PATH.get() else {
         return;
     };
-    write_line(path, text);
+    let redacted = crate::redact::text(text);
+    write_line(path, &redacted);
 }
 
 fn write_line(path: &Path, text: &str) {

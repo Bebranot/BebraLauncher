@@ -465,8 +465,35 @@ pub async fn download(
     token: Option<&Token>,
     dir: &Path,
     key: &VerifyingKey,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf> {
+    download_for_current(
+        &Version::current(),
+        client,
+        release,
+        token,
+        dir,
+        key,
+        progress,
+    )
+    .await
+}
+
+async fn download_for_current(
+    current: &Version,
+    client: &Client,
+    release: &Release,
+    token: Option<&Token>,
+    dir: &Path,
+    key: &VerifyingKey,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf> {
+    if release.version <= *current {
+        return Err(Error::Other(format!(
+            "refusing update to {} (not newer than current {current})",
+            release.version
+        )));
+    }
     if !is_setup_name(&release.setup.name) {
         return Err(Error::Other("the installer has a suspicious name".into()));
     }
@@ -533,10 +560,10 @@ fn sig_sidecar(setup: &Path) -> PathBuf {
 /// Writes the signature next to the installer, atomically (temp file, then rename).
 async fn write_sig_sidecar(setup: &Path, sig_hex: &str) -> Result<()> {
     let path = sig_sidecar(setup);
-    let tmp = path.with_extension("sig.tmp");
-    tokio::fs::write(&tmp, sig_hex.trim()).await?;
-    let _ = tokio::fs::remove_file(&path).await;
-    tokio::fs::rename(&tmp, &path).await?;
+    let bytes = sig_hex.trim().as_bytes().to_vec();
+    tokio::task::spawn_blocking(move || crate::fsutil::write_atomic(&path, &bytes))
+        .await
+        .map_err(|e| Error::Other(format!("signature write task failed: {e}")))??;
     Ok(())
 }
 
@@ -1053,7 +1080,9 @@ mod tests {
         let client = Client::new();
         let dir = tempfile::tempdir().unwrap();
         let mut last = (0, 0);
-        let path = download(
+        let base_ver = Version::parse("0.1.0").unwrap();
+        let path = download_for_current(
+            &base_ver,
             &client,
             &release_at(&base, "0.2.5"),
             None,
@@ -1076,7 +1105,8 @@ mod tests {
 
         // asked again: the verified file on disk is reused (nothing to fetch for the installer)
         let again = serve(vec![("/sig", format!("{sig}\n").into_bytes())]);
-        download(
+        download_for_current(
+            &base_ver,
             &client,
             &release_at(&again, "0.2.5"),
             None,
@@ -1092,7 +1122,8 @@ mod tests {
         evil[0] ^= 1;
         let base = serve(vec![("/setup", evil), ("/sig", sig.clone().into_bytes())]);
         let dir2 = tempfile::tempdir().unwrap();
-        let err = download(
+        let err = download_for_current(
+            &base_ver,
             &client,
             &release_at(&base, "0.2.5"),
             None,
@@ -1112,7 +1143,8 @@ mod tests {
             ("/sig", sig.into_bytes()),
         ]);
         let dir3 = tempfile::tempdir().unwrap();
-        assert!(download(
+        assert!(download_for_current(
+            &base_ver,
             &client,
             &release_at(&base, "0.2.9"),
             None,
@@ -1126,7 +1158,8 @@ mod tests {
         // no signature file at all
         let base = serve(vec![("/setup", installer)]);
         let dir4 = tempfile::tempdir().unwrap();
-        assert!(download(
+        assert!(download_for_current(
+            &base_ver,
             &client,
             &release_at(&base, "0.2.5"),
             None,
@@ -1211,5 +1244,28 @@ mod tests {
         std::fs::write(sig_sidecar(&p), sign_update(&sk, &version, &sha)).unwrap();
         let err = spawn_installer(&p, false).unwrap_err();
         assert!(err.to_string().contains("changed"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn downgrade_and_same_version_are_rejected() {
+        let sk = SigningKey::from_bytes(&[3u8; 32]);
+        let key = sk.verifying_key();
+        let client = Client::new();
+        let dir = tempfile::tempdir().unwrap();
+
+        let current_str = Version::current().to_string();
+        for bad_ver in [current_str.as_str(), "0.0.1"] {
+            let err = download(
+                &client,
+                &release_at("http://127.0.0.1:1", bad_ver),
+                None,
+                dir.path(),
+                &key,
+                |_, _| {},
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("not newer"), "{err}");
+        }
     }
 }

@@ -8,17 +8,51 @@ use std::path::Path;
 /// target. On Windows a plain rename cannot replace an existing file, so the Win32
 /// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` is used (same directory, no copying across volumes).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
-    if let Err(e) = std::fs::write(&tmp, bytes) {
+    let pid = std::process::id();
+
+    let mut tmp_and_file = None;
+    let mut last_err = None;
+    for attempt in 0..16u32 {
+        let tmp = dir.join(format!(".{name}.{pid}.{nanos}.{attempt}.tmp"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(file) => {
+                tmp_and_file = Some((tmp, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_err = Some(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let (tmp, mut file) = tmp_and_file.ok_or_else(|| {
+        last_err.unwrap_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "failed to create unique temporary file",
+            )
+        })
+    })?;
+
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.flush()) {
+        drop(file);
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
+    drop(file);
+
     if let Err(e) = replace_file(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -74,5 +108,19 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["key"]);
+    }
+
+    #[test]
+    fn write_atomic_overwrites_cleanly_with_different_sizes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("target.bin");
+        write_atomic(&path, &[0xAA; 4096]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), vec![0xAA; 4096]);
+
+        write_atomic(&path, b"short").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"short");
+
+        let count = std::fs::read_dir(tmp.path()).unwrap().count();
+        assert_eq!(count, 1);
     }
 }

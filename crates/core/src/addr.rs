@@ -48,6 +48,12 @@ impl ServerAddr {
         if input.is_empty() || input.chars().any(char::is_control) {
             return Err(bad());
         }
+        if input.contains("..")
+            || input.contains('\\')
+            || input.to_ascii_lowercase().contains("%2e%2e")
+        {
+            return Err(bad());
+        }
 
         let (scheme, rest) = match input.find("://") {
             Some(i) => (input[..i].to_ascii_lowercase(), &input[i + 3..]),
@@ -208,7 +214,9 @@ fn normalize_host(raw: &str) -> Option<String> {
     match Host::parse(raw).ok()? {
         Host::Domain(d) if d.is_empty() => None,
         Host::Domain(d) => Some(d),
+        Host::Ipv4(ip) if ip.is_link_local() => None,
         Host::Ipv4(ip) => Some(ip.to_string()),
+        Host::Ipv6(ip) if (ip.segments()[0] & 0xffc0) == 0xfe80 => None,
         Host::Ipv6(ip) => Some(format!("[{ip}]")),
     }
 }
@@ -486,5 +494,25 @@ mod tests {
             normalize_connect_address("UDP://ТЕСТ.РФ:1214").as_deref(),
             Some("udp://xn--e1aybc.xn--p1ai:1214/")
         );
+    }
+
+    #[test]
+    fn rejects_link_local_and_path_traversal() {
+        for bad in [
+            "ss14://169.254.169.254",
+            "ss14://169.254.169.254/latest/meta-data",
+            "ss14://[fe80::1]:1212",
+            "ss14://example.com/../secret",
+            "ss14://example.com/%2e%2e/secret",
+            "ss14://example.com/%2E%2E/secret",
+            "ss14://example.com\\path",
+        ] {
+            assert!(
+                ServerAddr::parse(bad).is_err(),
+                "{bad:?} should be rejected"
+            );
+        }
+        assert!(ServerAddr::parse("ss14://127.0.0.1:1212").is_ok());
+        assert!(ServerAddr::parse("ss14://[::1]:1212").is_ok());
     }
 }
