@@ -535,6 +535,11 @@ export const ru = {
   "upd.tokenSave": "Сохранить",
   "upd.tokenRemove": "Удалить",
   "upd.signed": "Каждая версия подписана: файл с неверной подписью не будет установлен.",
+  "upd.promptTitle": "Доступно обновление {version}",
+  "upd.promptReadyTitle": "Обновление {version} готово",
+  "upd.promptBody": "Рекомендуем обновиться: каждое обновление может содержать важные исправления, улучшения стабильности и безопасности.",
+  "upd.promptOpen": "Открыть обновления",
+  "upd.promptLater": "Позже",
 
   "dialog.close": "Закрыть",
 

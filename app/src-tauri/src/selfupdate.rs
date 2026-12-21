@@ -19,6 +19,9 @@ pub const EVENT: &str = "update";
 /// Where the GitHub access token (for a private repository) lives.
 const TOKEN_TARGET: &str = "BebraLauncher/github-token";
 
+/// How long to wait after launch before running the first automatic update check.
+const INITIAL_CHECK_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// How often the background check repeats while the launcher stays open.
 const RECHECK: std::time::Duration = std::time::Duration::from_secs(4 * 60 * 60);
 
@@ -348,7 +351,7 @@ pub fn install_on_exit(app: &AppHandle) {
 /// The background check: shortly after start, then every few hours while the launcher is open.
 pub fn start_background_checks(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        tokio::time::sleep(INITIAL_CHECK_DELAY).await;
         loop {
             let on = crate::lock_or_recover(&app.state::<AppState>().settings).update_check;
             if on {

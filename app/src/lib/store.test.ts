@@ -427,3 +427,68 @@ describe("the second tick (P1-39)", () => {
     expect(store.settings?.opt_profile).toBe("optimized");
   });
 });
+
+describe("update reminder toast", () => {
+  const release = (version: string) => ({
+    version,
+    notes: "### Fixed\n- Bug",
+    published: "2026-12-21T10:00:00Z",
+    page_url: `https://example.test/releases/v${version}`,
+    size: 10_000_000,
+  });
+
+  const status = (
+    version: string | null,
+    phase: "idle" | "checking" | "downloading" | "ready" = "idle",
+  ) => ({
+    phase,
+    current: "1.1.400",
+    latest: version ? release(version) : null,
+    done: 0,
+    total: 10_000_000,
+    error: null,
+    can_install: phase === "ready",
+  });
+
+  it("shows when an update arrives and hides on dismiss, updates tab, setup wizard, or busy game", () => {
+    const store = makeStore({ setup_version: 999 });
+    expect(store.updateAvailable).toBe(false);
+    expect(store.updatePromptVisible).toBe(false);
+
+    store.applyUpdateStatus(status(null, "checking"));
+    expect(store.updateCheckedAt).toBeNull();
+
+    store.applyUpdateStatus(status("1.1.401", "idle"));
+    expect(store.updateCheckedAt).not.toBeNull();
+    expect(store.updateAvailable).toBe(true);
+    expect(store.updatePromptVisible).toBe(true);
+
+    // Hidden while viewing the Updates tab.
+    store.tab = "updates";
+    expect(store.updatePromptVisible).toBe(false);
+    store.tab = "servers";
+    expect(store.updatePromptVisible).toBe(true);
+
+    // Hidden during setup wizard or while launching/running a game.
+    store.setupRerun = true;
+    expect(store.updatePromptVisible).toBe(false);
+    store.setupRerun = false;
+    store.play = { phase: "running", playsAs: "Joe" };
+    expect(store.updatePromptVisible).toBe(false);
+    store.play = { phase: "idle" };
+    expect(store.updatePromptVisible).toBe(true);
+
+    // Dismissing hides the toast for this version, but a newer release shows it again.
+    store.dismissUpdatePrompt();
+    expect(store.updatePromptVisible).toBe(false);
+    store.applyUpdateStatus(status("1.1.402", "idle"));
+    expect(store.updatePromptVisible).toBe(true);
+
+    // Opening the updates tab marks the version dismissed and switches tabs.
+    store.openUpdatesTab();
+    expect(store.tab).toBe("updates");
+    expect(store.updatePromptDismissedVersion).toBe("1.1.402");
+    store.tab = "servers";
+    expect(store.updatePromptVisible).toBe(false);
+  });
+});

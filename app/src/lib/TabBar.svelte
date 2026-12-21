@@ -41,6 +41,7 @@
       aria-controls={`panel-${id}`}
       tabindex={app.tab === id ? 0 : -1}
       class:selected={app.tab === id}
+      class:update-highlight={id === "updates" && app.updateAvailable}
       onclick={() => (app.tab = id)}
       onkeydown={(e) => onkeydown(e, i)}
     >
@@ -87,6 +88,35 @@
     height: 6px;
     border-radius: 50%;
     background: var(--accent);
+  }
+  button.update-highlight {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  button.update-highlight:hover {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+  button.update-highlight.selected {
+    color: var(--fg);
+    background: var(--tint-hover);
+  }
+  button.update-highlight .dot {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+    animation: update-pulse 2.2s ease-in-out infinite;
+  }
+  @keyframes update-pulse {
+    0%,
+    100% {
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+    }
+  }
+  :global(body.low-spec) button.update-highlight .dot {
+    animation: none;
+    box-shadow: none;
   }
   button:hover {
     background: var(--tint);

@@ -14,6 +14,7 @@
   import ModsTab from "./lib/ModsTab.svelte";
   import SetupWizard from "./lib/setup/SetupWizard.svelte";
   import Toast from "./lib/Toast.svelte";
+  import UpdateToast from "./lib/UpdateToast.svelte";
   import { t } from "./lib/i18n.svelte";
   import { app } from "./lib/store.svelte";
 
@@ -168,6 +169,7 @@
   <SetupWizard />
 {/if}
 <Toast />
+<UpdateToast />
 
 <style>
   .shell {

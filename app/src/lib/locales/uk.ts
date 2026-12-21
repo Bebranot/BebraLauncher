@@ -535,6 +535,11 @@ export const uk: Dictionary = {
   "upd.tokenSave": "Зберегти",
   "upd.tokenRemove": "Видалити",
   "upd.signed": "Кожна версія підписана: файл з неправильним підписом не буде встановлено.",
+  "upd.promptTitle": "Доступне оновлення {version}",
+  "upd.promptReadyTitle": "Оновлення {version} готове",
+  "upd.promptBody": "Рекомендуємо оновитися: кожне оновлення може містити важливі виправлення, покращення стабільності та безпеки.",
+  "upd.promptOpen": "Відкрити оновлення",
+  "upd.promptLater": "Пізніше",
 
   "dialog.close": "Закрити",
 

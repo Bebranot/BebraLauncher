@@ -535,6 +535,11 @@ export const en: Dictionary = {
   "upd.tokenSave": "Save",
   "upd.tokenRemove": "Remove",
   "upd.signed": "Every version is signed: a file with a wrong signature will not be installed.",
+  "upd.promptTitle": "Update {version} is available",
+  "upd.promptReadyTitle": "Update {version} is ready",
+  "upd.promptBody": "We recommend updating: every release may include important fixes, stability, and security improvements.",
+  "upd.promptOpen": "Open updates",
+  "upd.promptLater": "Later",
 
   "dialog.close": "Close",
 

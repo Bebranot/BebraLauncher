@@ -252,6 +252,8 @@ export class Store {
   update = $state<UpdateStatus | null>(null);
   /** When the user last asked for a check (ms), to show it. */
   updateCheckedAt = $state<number | null>(null);
+  /** Update version whose startup toast the player already dismissed in this session. */
+  updatePromptDismissedVersion = $state<string | null>(null);
 
   /** Current time in milliseconds, ticked by the shared clock while round timers are in use. */
   get now(): number {
@@ -469,7 +471,12 @@ export class Store {
     } catch (e) {
       this.initError = errorText(e);
     }
-    void api.updateStatus().then((s) => (this.update ??= s)).catch(() => {});
+    void api
+      .updateStatus()
+      .then((s) => {
+        if (!this.update) this.applyUpdateStatus(s);
+      })
+      .catch(() => {});
 
     await Promise.all([this.loadInfo(), this.loadSettings(), this.loadAccounts()]);
     this.pickDefaultAccount();
@@ -598,7 +605,7 @@ export class Store {
     offs.push(await api.onPlay((e) => this.onPlayEvent(e)));
     offs.push(await api.onRedial((e) => this.onRedial(e)));
     offs.push(await api.onOpenLink((address) => this.onOpenLink(address)));
-    offs.push(await api.onUpdate((s) => (this.update = s)));
+    offs.push(await api.onUpdate((s) => this.applyUpdateStatus(s)));
     this.disposers.push(...offs);
     this.subscribed = true;
     // Tauri does not buffer events: what already happened is kept by the backend until asked.
@@ -1232,13 +1239,43 @@ export class Store {
 
   // ------------------------------------------------------------ launcher updates
 
-  /** A newer version of the launcher is known (the tab gets a dot). */
+  /** A newer version of the launcher is known (the tab gets a dot and highlight). */
   readonly updateAvailable = $derived(this.update?.latest != null);
+
+  /** Whether the floating update reminder should be visible right now. */
+  readonly updatePromptVisible = $derived.by(() => {
+    const latest = this.update?.latest;
+    if (!latest) return false;
+    if (this.updatePromptDismissedVersion === latest.version) return false;
+    if (this.setupOpen || this.isGameBusy || this.tab === "updates") return false;
+    return true;
+  });
+
+  /** Applies an update snapshot from either `updateStatus()` or live `"update"` events. */
+  applyUpdateStatus(next: UpdateStatus) {
+    const prevPhase = this.update?.phase;
+    this.update = next;
+    if (prevPhase === "checking" && next.phase !== "checking") {
+      this.updateCheckedAt = Date.now();
+    }
+  }
+
+  /** Hides the floating update reminder for the currently offered version. */
+  dismissUpdatePrompt() {
+    const version = this.update?.latest?.version ?? null;
+    if (version) this.updatePromptDismissedVersion = version;
+  }
+
+  /** Switches to the Updates tab and marks the current update reminder as seen. */
+  openUpdatesTab() {
+    this.dismissUpdatePrompt();
+    this.tab = "updates";
+  }
 
   async checkUpdate() {
     if (this.update?.phase === "checking" || this.update?.phase === "downloading") return;
     try {
-      this.update = await api.checkUpdate();
+      this.applyUpdateStatus(await api.checkUpdate());
     } catch (e) {
       this.say(errorText(e));
     }
@@ -1247,7 +1284,7 @@ export class Store {
 
   async downloadUpdate() {
     try {
-      this.update = await api.downloadUpdate();
+      this.applyUpdateStatus(await api.downloadUpdate());
     } catch (e) {
       this.say(errorText(e));
     }
