@@ -16,6 +16,9 @@ app/src-tauri/gen/
 *.db-wal
 *.db-shm
 *.log
+*.dmp
+.scratch/
+coverage/
 .env
 .env.*
 
@@ -25,14 +28,21 @@ app/src-tauri/gen/
 .idea/
 Thumbs.db
 desktop.ini
+.DS_Store
+*.swp
 
 # --- Claude / AI tooling (keep out of the repo) ---
 .claude/
 .claude-mem/
 .codegraph/
+.gemini/
+.cursor/
+.codex/
+.windsurf/
 CLAUDE.md
 CLAUDE.local.md
 AGENTS.md
+GEMINI.md
 NOTES.md
 .mcp.json
 # Markdown: the project documentation belongs to the repository, so a fresh clone has the
@@ -44,11 +54,12 @@ NOTES.md
 !.github/**/*.md
 !CHANGELOG.md
 !PRODUCT.md
-!NOTES.md
 !docs/**/*.md
 
 # signing keys never go to the repository
 *.key
+*.pfx
+*.p12
 
 # --- .NET build output (loader) ---
 bin/

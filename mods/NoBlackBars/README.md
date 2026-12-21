@@ -16,9 +16,9 @@ Harmony-патч для клиента Space Station 14: убирает чёрн
 
 ## Сборка
 
-Нужны: .NET SDK 10, собранный клиент игры и `Lib.Harmony` 2.4.3 в кэше NuGet
-(см. [BebraWare](../BebraWare/README.md#сборка)). По умолчанию ссылки берутся из
-`C:\LocalDutyAVS\bin\Content.Client`:
+Нужны: .NET SDK 10, собранный клиент игры и `Lib.Harmony` 2.4.3 в кэше NuGet.
+По умолчанию ссылки берутся из
+`C:\path\to\ss14\bin\Content.Client`:
 
 ```powershell
 dotnet build .\NoBlackBars.csproj -c Release -p:GameDir="D:\SS14\bin\Content.Client"

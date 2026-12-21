@@ -10,7 +10,7 @@
 
     <!-- Папка с собранным клиентом игры. Можно переопределить:
          dotnet build -c Release -p:GameDir="D:\SS14\bin\Content.Client" -->
-    <GameDir Condition="'$(GameDir)' == ''">C:\LocalDutyAVS\bin\Content.Client</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">C:\path\to\ss14\bin\Content.Client</GameDir>
     <HarmonyDir Condition="'$(HarmonyDir)' == ''">$(USERPROFILE)\.nuget\packages\lib.harmony\2.4.3\lib\net10.0</HarmonyDir>
   </PropertyGroup>
 

@@ -79,7 +79,7 @@ pnpm dev          # http://127.0.0.1:1420, вместо бэкенда — src/d
 | `lib/changelog.ts`, `lib/UpdatesTab.svelte` | журнал версий и вкладка «Обновления» (событие `update` от бэкенда) |
 | не разобрано | `SpaceBackground.svelte` — в этом документе не описан |
 
-Референсы вида: официальный лаунчер (`..\Forks\space-wizard SS14 launcher\SS14.Launcher\Theme\*.xaml`, `Views\*`) и MusyaLoader (`..\Forks\MusyaLoader\...\AppThemeManager.cs`, `OptionsTabView.xaml`). Репозиторий `Bebranot/BebraLauncher` публичный (с 2026-11-07); MusyaLoader под AGPL, при заимствовании кода проверять лицензию.
+Референсы вида: официальный лаунчер (`upstream space-wizard/SS14.Launcher`: `SS14.Launcher\Theme\*.xaml`, `Views\*`) и MusyaLoader (`AppThemeManager.cs`, `OptionsTabView.xaml`). Репозиторий `Bebranot/BebraLauncher` публичный (с 2026-11-07); MusyaLoader под AGPL, при заимствовании кода проверять лицензию.
 
 ## Что в дизайне ещё не доделано
 

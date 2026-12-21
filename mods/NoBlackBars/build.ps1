@@ -1,5 +1,5 @@
 param(
-    [string]$GameDir = "C:\LocalDutyAVS\bin\Content.Client",
+    [string]$GameDir = "C:\path\to\ss14\bin\Content.Client",
     [switch]$Install
 )
 
