@@ -54,3 +54,7 @@ NOTES.md
 bin/
 obj/
 loader/out*/
+
+# --- Local mods (keep personal mods out of the repo) ---
+/mods/*
+!/mods/NoBlackBars/
